@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Container & Truck Loading Calculator</title>
+<style>
+  :root{--bg:#eef1f3;--panel:#fff;--ink:#1c2630;--muted:#5b6b78;--line:#d3dae0;--steel:#2f4a5e;--amber:#e8a317;--ok:#2e7d4f;--warn:#b3402a}
+  @media (prefers-color-scheme:dark){:root{--bg:#141b21;--panel:#1d262d;--ink:#e6ecf0;--muted:#92a2ae;--line:#2f3b44;--steel:#8fb3cc;--amber:#f0b63a;--ok:#5fc08a;--warn:#e0725c}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,sans-serif}
+  main{max-width:1000px;margin:0 auto;padding:24px 16px 48px}
+  h1{font-size:1.7rem;margin:0 0 4px;letter-spacing:-.01em}
+  p.sub{margin:0 0 20px;color:var(--muted)}
+  section{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:16px;margin-bottom:16px}
+  h2{font-size:1.05rem;margin:0 0 12px}
+  input,select{width:100%;padding:7px 8px;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:4px;min-width:0}
+  input:focus,select:focus,button:focus-visible{outline:2px solid var(--amber);outline-offset:1px}
+  .wrap{overflow-x:auto}
+  table{border-collapse:collapse;width:100%;min-width:760px}
+  th{font-size:.82rem;font-weight:600;color:var(--muted);text-align:left;padding:0 6px 6px}
+  td{padding:4px 6px;vertical-align:middle}
+  td.c{text-align:center} td.c input{width:auto}
+  .btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+  button{font:inherit;padding:8px 12px;border-radius:4px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+  button.go{background:var(--amber);color:#1c2630;border:0;font-weight:600;width:100%;padding:11px;margin-bottom:16px}
+  button.x{padding:4px 9px;color:var(--warn)}
+  .best{border-left:4px solid var(--amber);padding-left:12px}
+  .big{font-size:2.2rem;font-weight:700;line-height:1.1;color:var(--steel)}
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:14px 0}
+  .stat{border-left:3px solid var(--amber);padding-left:10px}
+  .stat b{display:block;font-size:1.1rem}.stat span{font-size:.85rem;color:var(--muted)}
+  tr.rec td{background:color-mix(in srgb,var(--amber) 18%,transparent);font-weight:600}
+  .bad{color:var(--warn)} .note{font-size:.85rem;color:var(--muted);margin-top:10px}
+  svg{width:100%;height:auto;display:block;margin-top:10px}
+  .legend{display:flex;flex-wrap:wrap;gap:12px;font-size:.85rem;margin-top:6px}
+  .legend i{display:inline-block;width:12px;height:12px;margin-right:5px;vertical-align:-1px}
+</style>
+</head>
+<body>
+<main>
+  <h1>Container &amp; truck loading calculator</h1>
+  <p class="sub">Add your cartons, pallets and wooden boxes. The calculator picks the best container or truck for them.</p>
+
+  <section>
+    <h2>Cargo</h2>
+    <div class="wrap"><table>
+      <thead><tr><th>Name</th><th>Length cm</th><th>Width cm</th><th>Height cm</th><th>Weight kg</th><th>Qty</th><th>Stackable</th><th>Keep upright</th><th></th></tr></thead>
+      <tbody id="items"></tbody>
+    </table></div>
+    <div class="btns">
+      <button data-add="carton">+ Carton</button>
+      <button data-add="pallet">+ Pallet</button>
+      <button data-add="box">+ Wooden box</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Vehicles to consider</h2>
+    <div class="wrap"><table>
+      <thead><tr><th>Use</th><th>Type</th><th>Internal L × W × H cm</th><th>Payload kg</th><th>Cost per trip (optional)</th></tr></thead>
+      <tbody id="veh"></tbody>
+    </table></div>
+    <p class="note">Enter a cost for each vehicle to rank by total cost. Leave costs blank to rank by fewest vehicles, then smallest total vehicle volume.</p>
+  </section>
+
+  <button class="go" id="go">Find the best vehicle</button>
+
+  <section id="out" hidden>
+    <h2>Recommendation</h2>
+    <div class="best">
+      <div class="big" id="recTitle"></div>
+      <div id="recSub"></div>
+    </div>
+    <div class="stats" id="stats"></div>
+    <h2>All options compared</h2>
+    <div class="wrap"><table id="cmp"></table></div>
+    <h2 style="margin-top:20px" id="planTitle"></h2>
+    <svg id="plan"></svg>
+    <div class="legend" id="legend"></div>
+    <p class="note">Cargo is loaded in blocks along the vehicle length, largest footprint first, with no gaps between items. This is a conservative estimate: expect to gain a little with careful manual loading, and keep a few percent in reserve for dunnage and lashing. Container and truck sizes are typical values, so edit them to match your equipment.</p>
+  </section>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+const VEH=[
+ {n:"20ft container",l:589,w:235,h:239,kg:28200},
+ {n:"40ft container",l:1203,w:235,h:239,kg:26500},
+ {n:"40ft high-cube",l:1203,w:235,h:269,kg:26500},
+ {n:"3-ton truck",l:300,w:160,h:160,kg:3000},
+ {n:"10-ton truck",l:600,w:240,h:240,kg:10000},
+ {n:"53ft trailer",l:1600,w:255,h:270,kg:20000}
+];
+const PRESET={
+ carton:{name:"Carton",l:60,w:40,h:40,kg:18,qty:100,stack:true,up:false},
+ pallet:{name:"Pallet",l:120,w:100,h:140,kg:450,qty:10,stack:false,up:true},
+ box:{name:"Wooden box",l:150,w:100,h:100,kg:300,qty:2,stack:false,up:true}
+};
+const COLORS=["#2f4a5e","#e8a317","#4f8f6b","#b3402a","#7a5ea8","#3b8fb5","#a67c52","#8a8f98"];
+
+function addRow(kind){
+  const p=PRESET[kind],tr=document.createElement("tr");
+  tr.innerHTML=`<td><input value="${p.name}"></td>
+   <td><input type="number" min="1" step="any" value="${p.l}"></td>
+   <td><input type="number" min="1" step="any" value="${p.w}"></td>
+   <td><input type="number" min="1" step="any" value="${p.h}"></td>
+   <td><input type="number" min="0" step="any" value="${p.kg}"></td>
+   <td><input type="number" min="1" value="${p.qty}"></td>
+   <td class="c"><input type="checkbox" ${p.stack?"checked":""}></td>
+   <td class="c"><input type="checkbox" ${p.up?"checked":""}></td>
+   <td><button class="x" title="Remove" aria-label="Remove row">×</button></td>`;
+  tr.querySelector("button").onclick=()=>tr.remove();
+  $("items").appendChild(tr);
+}
+document.querySelectorAll("[data-add]").forEach(b=>b.onclick=()=>addRow(b.dataset.add));
+addRow("carton");addRow("pallet");
+
+VEH.forEach((v,i)=>{
+  const tr=document.createElement("tr");
+  tr.innerHTML=`<td class="c"><input type="checkbox" checked data-i="${i}"></td><td>${v.n}</td>
+   <td><span class="dims">${v.l} × ${v.w} × ${v.h}</span></td><td>${v.kg.toLocaleString()}</td>
+   <td><input type="number" min="0" placeholder="e.g. 1500" data-cost="${i}"></td>`;
+  $("veh").appendChild(tr);
+});
+
+function readItems(){
+  return [...$("items").rows].map((r,i)=>{
+    const c=r.querySelectorAll("input");
+    return {id:i,name:c[0].value||("Item "+(i+1)),l:+c[1].value,w:+c[2].value,h:+c[3].value,
+      kg:+c[4].value,qty:Math.floor(+c[5].value),stack:c[6].checked,up:c[7].checked};
+  }).filter(it=>it.l>0&&it.w>0&&it.h>0&&it.qty>0);
+}
+
+// best orientation of an item inside a vehicle: most units per metre of length
+function orient(it,V){
+  const o=it.up?[[it.l,it.w,it.h],[it.w,it.l,it.h]]
+    :[[it.l,it.w,it.h],[it.l,it.h,it.w],[it.w,it.l,it.h],[it.w,it.h,it.l],[it.h,it.l,it.w],[it.h,it.w,it.l]];
+  let best=null;
+  for(const [x,y,z] of o){
+    if(x>V.l||y>V.w||z>V.h)continue;
+    const ny=Math.floor(V.w/y),nz=it.stack?Math.floor(V.h/z):1,per=ny*nz;
+    const score=per/x;
+    if(!best||score>best.score)best={x,y,z,ny,nz,per,score};
+  }
+  return best;
+}
+
+// fill vehicles one after another until everything is loaded
+function plan(items,V){
+  const ors=items.map(it=>orient(it,V));
+  if(ors.some(o=>!o))return {ok:false,why:"An item is too big for this vehicle."};
+  if(items.some(it=>it.kg>V.kg))return {ok:false,why:"An item is heavier than the payload."};
+  const order=items.map((_,i)=>i).sort((a,b)=>ors[b].x*ors[b].y-ors[a].x*ors[a].y);
+  const rem=items.map(it=>it.qty), loads=[];
+  while(rem.some(r=>r>0)){
+    let used=0,wt=0;const segs=[];
+    for(const i of order){
+      if(rem[i]<=0)continue;
+      const o=ors[i],cols=Math.floor((V.l-used)/o.x);
+      const byLen=cols*o.per,byWt=items[i].kg>0?Math.floor((V.kg-wt)/items[i].kg):Infinity;
+      const take=Math.min(rem[i],byLen,byWt);
+      if(take<=0)continue;
+      const len=Math.ceil(take/o.per)*o.x;
+      segs.push({i,take,len,start:used,rows:o.ny,high:o.nz});
+      used+=len;wt+=take*items[i].kg;rem[i]-=take;
+    }
+    if(!segs.length)return {ok:false,why:"Could not place the cargo."};
+    loads.push({segs,used,wt});
+  }
+  return {ok:true,loads};
+}
+
+function run(){
+  const items=readItems();
+  if(!items.length){alert("Add at least one cargo row with sizes and a quantity.");return;}
+  const opts=[];
+  document.querySelectorAll("#veh input[data-i]").forEach(cb=>{
+    if(!cb.checked)return;
+    const i=+cb.dataset.i,V=VEH[i],cost=parseFloat(document.querySelector(`[data-cost="${i}"]`).value);
+    const r=plan(items,V);
+    const o={V,cost:isNaN(cost)?null:cost,r};
+    if(r.ok){
+      o.n=r.loads.length;o.vol=o.n*V.l*V.w*V.h;
+      o.total=o.cost!=null?o.cost*o.n:null;
+      const cap=V.l*V.w*V.h,cargo=items.reduce((s,it)=>s+it.l*it.w*it.h*it.qty,0);
+      o.util=cargo/(o.n*cap)*100;
+    }
+    opts.push(o);
+  });
+  const good=opts.filter(o=>o.r.ok);
+  const useCost=good.length&&good.every(o=>o.total!=null);
+  good.sort((a,b)=>useCost?(a.total-b.total||a.n-b.n):(a.n-b.n||a.vol-b.vol));
+  $("out").hidden=false;
+  if(!good.length){
+    $("recTitle").textContent="No vehicle fits";
+    $("recSub").textContent="Check cargo sizes and weights, or tick more vehicles.";
+    $("stats").innerHTML="";$("cmp").innerHTML="";$("plan").innerHTML="";$("legend").innerHTML="";$("planTitle").textContent="";
+    return;
+  }
+  const best=good[0],V=best.V;
+  const totKg=items.reduce((s,it)=>s+it.kg*it.qty,0),totM3=items.reduce((s,it)=>s+it.l*it.w*it.h*it.qty,0)/1e6;
+  $("recTitle").textContent=best.n+" × "+V.n;
+  $("recSub").textContent=useCost?"Lowest total cost: "+best.total.toLocaleString()
+    :(best.n===1?"One load carries everything.":"Fewest vehicles needed, using the smallest total capacity.");
+  $("stats").innerHTML=[
+    ["Total cargo weight",totKg.toLocaleString(undefined,{maximumFractionDigits:0})+" kg"],
+    ["Total cargo volume",totM3.toFixed(1)+" m³"],
+    ["Space used",best.util.toFixed(0)+"%"],
+    ["Heaviest load",Math.max(...best.r.loads.map(l=>l.wt)).toLocaleString(undefined,{maximumFractionDigits:0})+" kg"]
+  ].map(s=>`<div class="stat"><b>${s[1]}</b><span>${s[0]}</span></div>`).join("");
+
+  let h="<thead><tr><th>Vehicle</th><th>Loads</th><th>Space used</th><th>Total cost</th></tr></thead><tbody>";
+  opts.slice().sort((a,b)=>(good.indexOf(a)<0?99:good.indexOf(a))-(good.indexOf(b)<0?99:good.indexOf(b))).forEach(o=>{
+    if(!o.r.ok){h+=`<tr><td>${o.V.n}</td><td colspan="3" class="bad">${o.r.why}</td></tr>`;return;}
+    h+=`<tr class="${o===best?"rec":""}"><td>${o.V.n}</td><td>${o.n}</td><td>${o.util.toFixed(0)}%</td><td>${o.total!=null?o.total.toLocaleString():"–"}</td></tr>`;
+  });
+  $("cmp").innerHTML=h+"</tbody>";
+
+  // top-view plan of the first (fullest) load
+  const L=best.r.loads[0],sw=700,sh=Math.max(70,Math.min(170,sw*V.w/V.l));
+  $("planTitle").textContent="Top view of load 1 of "+best.n+" ("+V.n+")";
+  const svg=$("plan");svg.setAttribute("viewBox",`0 0 ${sw} ${sh}`);
+  const cs=getComputedStyle(document.documentElement),panel=cs.getPropertyValue("--panel");
+  let g=`<rect x="1" y="1" width="${sw-2}" height="${sh-2}" fill="none" stroke="${cs.getPropertyValue("--steel")}" stroke-width="2"/>`;
+  L.segs.forEach(s=>{
+    const col=COLORS[s.i%COLORS.length],x=sw*s.start/V.l,w=sw*s.len/V.l;
+    g+=`<rect x="${x}" y="2" width="${w}" height="${sh-4}" fill="${col}" fill-opacity=".55" stroke="${panel}" stroke-width="2"/>`;
+  });
+  svg.innerHTML=g;
+  $("legend").innerHTML=L.segs.map(s=>`<span><i style="background:${COLORS[s.i%COLORS.length]}"></i>${items[s.i].name}: ${s.take} (${s.rows} across${s.high>1?", "+s.high+" high":""})</span>`).join("")
+    +`<span><i style="background:transparent;border:1px solid var(--line)"></i>Free length: ${Math.max(0,V.l-L.used).toFixed(0)} cm</span>`;
+}
+$("go").onclick=run;
+</script>
+</body>
+</html>
