@@ -74,6 +74,7 @@
       <button data-add="pallet">+ Pallet</button>
       <button data-add="box">+ Wooden box</button>
     </div>
+    <p class="note">Tip: press Enter to move to the next cell. Enter after Qty adds a new row with the same name.</p>
   </section>
 
   <section>
@@ -120,7 +121,7 @@ const PRESET={
 };
 const COLORS=["#2f4a5e","#e8a317","#4f8f6b","#b3402a","#7a5ea8","#3b8fb5","#a67c52","#8a8f98"];
 
-function addRow(kind){
+function addRow(kind,from){
   const p=PRESET[kind],tr=document.createElement("tr");
   tr.innerHTML=`<td><input value="${p.name}"></td>
    <td><input type="number" min="1" step="any" placeholder="cm"></td>
@@ -132,8 +133,28 @@ function addRow(kind){
    <td class="c"><input type="checkbox" ${p.up?"checked":""}></td>
    <td><button class="x" title="Remove" aria-label="Remove row">×</button></td>`;
   tr.querySelector("button").onclick=()=>tr.remove();
+  if(from){
+    tr.querySelector("input").value=from.querySelector("input").value;
+    const a=from.querySelectorAll("input[type=checkbox]"),b=tr.querySelectorAll("input[type=checkbox]");
+    b[0].checked=a[0].checked;b[1].checked=a[1].checked;
+  }
   $("items").appendChild(tr);
+  return tr;
 }
+// Enter moves to the next cell; Enter after Qty starts a new row with the same name
+const cells=tr=>[...tr.querySelectorAll("input:not([type=checkbox])")];
+$("items").addEventListener("keydown",e=>{
+  if(e.key!=="Enter"||e.target.type==="checkbox")return;
+  e.preventDefault();
+  const tr=e.target.closest("tr"),c=cells(tr),i=c.indexOf(e.target);
+  if(i<c.length-1){c[i+1].focus();return;}
+  let next=tr.nextElementSibling;
+  if(!next)next=addRow("carton",tr);
+  cells(next)[1].focus();
+});
+$("items").addEventListener("focusin",e=>{
+  if(e.target.matches("input:not([type=checkbox])"))setTimeout(()=>e.target.select(),0);
+});
 document.querySelectorAll("[data-add]").forEach(b=>b.onclick=()=>addRow(b.dataset.add));
 addRow("carton");
 
