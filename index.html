@@ -97,9 +97,8 @@
     <div class="stats" id="stats"></div>
     <h2>All options compared</h2>
     <div class="wrap"><table id="cmp"></table></div>
-    <h2 style="margin-top:20px" id="planTitle"></h2>
-    <svg id="plan"></svg>
-    <div class="legend" id="legend"></div>
+    <div id="plans"></div>
+    <div id="sugg"></div>
     <p class="note">Cargo is loaded in blocks along the vehicle length, largest footprint first, with no gaps between items. This is a conservative estimate: expect to gain a little with careful manual loading, and keep a few percent in reserve for dunnage and lashing. Container and truck sizes are typical values, so edit them to match your equipment.</p>
   </section>
 </main>
@@ -160,9 +159,9 @@ addRow("carton");
 
 VEH.forEach((v,i)=>{
   const tr=document.createElement("tr");
-  tr.innerHTML=`<td class="c"><input type="checkbox" checked data-i="${i}"></td><td>${v.n}</td>
+  tr.innerHTML=`<td class="c"><input type="checkbox" ${/^40ft/.test(v.n)?"":"checked"} data-i="${i}"></td><td>${v.n}</td>
    <td><span class="dims">${v.l} × ${v.w} × ${v.h}</span></td><td>${v.kg.toLocaleString()}</td>
-   <td><input type="number" min="0" placeholder="e.g. 1500" data-cost="${i}"></td>`;
+   <td><input type="number" min="0" placeholder="Your price" data-cost="${i}"></td>`;
   $("veh").appendChild(tr);
 });
 
@@ -188,29 +187,117 @@ function orient(it,V){
   return best;
 }
 
-// fill vehicles one after another until everything is loaded
-function plan(items,V){
-  const ors=items.map(it=>orient(it,V));
-  if(ors.some(o=>!o))return {ok:false,why:"An item is too big for this vehicle."};
-  if(items.some(it=>it.kg>V.kg))return {ok:false,why:"An item is heavier than the payload."};
-  const order=items.map((_,i)=>i).sort((a,b)=>ors[b].x*ors[b].y-ors[a].x*ors[a].y);
-  const rem=items.map(it=>it.qty), loads=[];
-  while(rem.some(r=>r>0)){
-    let used=0,wt=0;const segs=[];
-    for(const i of order){
-      if(rem[i]<=0)continue;
-      const o=ors[i],cols=Math.floor((V.l-used)/o.x);
-      const byLen=cols*o.per,byWt=items[i].kg>0?Math.floor((V.kg-wt)/items[i].kg):Infinity;
-      const take=Math.min(rem[i],byLen,byWt);
-      if(take<=0)continue;
-      const len=Math.ceil(take/o.per)*o.x;
-      segs.push({i,take,len,start:used,rows:o.ny,high:o.nz});
-      used+=len;wt+=take*items[i].kg;rem[i]-=take;
+// check that every remaining item fits the vehicle, and set loading order
+function prep(items,V,rem){
+  const ors=items.map((it,i)=>rem[i]>0?orient(it,V):null);
+  for(let i=0;i<items.length;i++){
+    if(rem[i]>0){
+      if(!ors[i])return {why:"An item is too big for this vehicle."};
+      if(items[i].kg>V.kg)return {why:"An item is heavier than the payload."};
     }
-    if(!segs.length)return {ok:false,why:"Could not place the cargo."};
-    loads.push({segs,used,wt});
+  }
+  const order=items.map((_,i)=>i).filter(i=>rem[i]>0).sort((a,b)=>ors[b].x*ors[b].y-ors[a].x*ors[a].y);
+  return {ors,order};
+}
+// load one vehicle from what is left (changes rem)
+function fillOne(items,V,P,rem){
+  let used=0,wt=0;const segs=[];
+  for(const i of P.order){
+    if(rem[i]<=0)continue;
+    const o=P.ors[i],cols=Math.floor((V.l-used)/o.x);
+    const byLen=cols*o.per,byWt=items[i].kg>0?Math.floor((V.kg-wt)/items[i].kg):Infinity;
+    const take=Math.min(rem[i],byLen,byWt);
+    if(take<=0)continue;
+    const len=Math.ceil(take/o.per)*o.x;
+    segs.push({i,take,len,start:used,rows:o.ny,high:o.nz});
+    used+=len;wt+=take*items[i].kg;rem[i]-=take;
+  }
+  return {segs,used,wt};
+}
+// one vehicle type, as many as needed
+function plan(items,V){
+  const rem=items.map(it=>it.qty),P=prep(items,V,rem);
+  if(P.why)return {ok:false,why:P.why};
+  const loads=[];
+  while(rem.some(r=>r>0)){
+    const L=fillOne(items,V,P,rem);
+    if(!L.segs.length)return {ok:false,why:"Could not place the cargo."};
+    loads.push({...L,V});
   }
   return {ok:true,loads};
+}
+// mixed fleet: fill big vehicles, then the smallest vehicle that holds what is left
+function combine(items,vehs,useCost){
+  const rem=items.map(it=>it.qty),fleet=[];
+  let guard=0;
+  while(rem.some(r=>r>0)&&guard++<200){
+    let single=null;
+    for(const o of vehs){
+      const r2=rem.slice(),P=prep(items,o.V,r2);
+      if(P.why)continue;
+      const L=fillOne(items,o.V,P,r2);
+      if(r2.every(r=>r<=0)){
+        const key=useCost?o.cost:o.V.l*o.V.w*o.V.h;
+        if(!single||key<single.key)single={o,L,key};
+      }
+    }
+    if(single){fleet.push({...single.L,V:single.o.V,cost:single.o.cost});rem.fill(0);break;}
+    let big=null;
+    for(const o of vehs){
+      const r2=rem.slice(),P=prep(items,o.V,r2);
+      if(P.why)continue;
+      const vol=o.V.l*o.V.w*o.V.h,key=useCost?o.cost/vol:-vol;
+      if(!big||key<big.key)big={o,P,key};
+    }
+    if(!big)return null;
+    const L=fillOne(items,big.o.V,big.P,rem);
+    if(!L.segs.length)return null;
+    fleet.push({...L,V:big.o.V,cost:big.o.cost});
+  }
+  return rem.some(r=>r>0)?null:fleet;
+}
+
+// up to 3 different fleets: best mix, then the same without its largest vehicle type, and so on
+function suggest(items,vehs,useCost,cargoVol,singles){
+  const out=[],seen=new Set();
+  const add=(label,n,vol,total,mixed)=>{
+    if(seen.has(label))return;seen.add(label);
+    out.push({label,n,vol,total,util:cargoVol/vol*100,mixed});
+  };
+  let pool=vehs.slice();
+  for(let k=0;k<5&&out.length<3&&pool.length;k++){
+    const f=combine(items,pool,useCost);
+    if(!f)break;
+    const cnt={};f.forEach(x=>cnt[x.V.n]=(cnt[x.V.n]||0)+1);
+    const vol=f.reduce((t,x)=>t+x.V.l*x.V.w*x.V.h,0);
+    const total=f.every(x=>x.cost!=null)?f.reduce((t,x)=>t+x.cost,0):null;
+    add(Object.entries(cnt).map(([n,c])=>c+" × "+n).join(" + "),f.length,vol,total,Object.keys(cnt).length>1);
+    const big=f.map(x=>x.V).sort((a,b)=>b.l*b.w*b.h-a.l*a.w*a.h)[0];
+    pool=pool.filter(o=>o.V.n!==big.n);
+  }
+  singles.forEach(e=>{if(out.length<3)add(e.label,e.n,e.vol,e.total,false);});
+  const allCost=out.length>0&&out.every(o=>o.total!=null);
+  out.sort((a,b)=>allCost?(a.total-b.total||a.n-b.n):(a.vol-b.vol||a.n-b.n));
+  return out;
+}
+
+function drawPlan(host,items,L,i,total){
+  const V=L.V,sw=700,sh=Math.max(70,Math.min(170,sw*V.w/V.l));
+  const h=document.createElement("h2");h.style.marginTop="18px";
+  h.textContent="Load "+(i+1)+" of "+total+": "+V.n;host.appendChild(h);
+  const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+  svg.setAttribute("viewBox","0 0 "+sw+" "+sh);
+  const cs=getComputedStyle(document.documentElement),panel=cs.getPropertyValue("--panel");
+  let g=`<rect x="1" y="1" width="${sw-2}" height="${sh-2}" fill="none" stroke="${cs.getPropertyValue("--steel")}" stroke-width="2"/>`;
+  L.segs.forEach(s=>{
+    const col=COLORS[s.i%COLORS.length],x=sw*s.start/V.l,w=sw*s.len/V.l;
+    g+=`<rect x="${x}" y="2" width="${w}" height="${sh-4}" fill="${col}" fill-opacity=".55" stroke="${panel}" stroke-width="2"/>`;
+  });
+  svg.innerHTML=g;host.appendChild(svg);
+  const lg=document.createElement("div");lg.className="legend";
+  lg.innerHTML=L.segs.map(s=>`<span><i style="background:${COLORS[s.i%COLORS.length]}"></i>${items[s.i].name}: ${s.take} (${s.rows} across${s.high>1?", "+s.high+" high":""})</span>`).join("")
+    +`<span><i style="background:transparent;border:1px solid var(--line)"></i>Free length: ${Math.max(0,V.l-L.used).toFixed(0)} cm</span>`;
+  host.appendChild(lg);
 }
 
 function run(){
@@ -225,53 +312,65 @@ function run(){
     if(r.ok){
       o.n=r.loads.length;o.vol=o.n*V.l*V.w*V.h;
       o.total=o.cost!=null?o.cost*o.n:null;
-      const cap=V.l*V.w*V.h,cargo=items.reduce((s,it)=>s+it.l*it.w*it.h*it.qty,0);
-      o.util=cargo/(o.n*cap)*100;
     }
     opts.push(o);
   });
+  const cargoVol=items.reduce((s,it)=>s+it.l*it.w*it.h*it.qty,0);
   const good=opts.filter(o=>o.r.ok);
-  const useCost=good.length&&good.every(o=>o.total!=null);
+  good.forEach(o=>o.util=cargoVol/o.vol*100);
+  const useCost=good.length>0&&good.every(o=>o.total!=null);
   good.sort((a,b)=>useCost?(a.total-b.total||a.n-b.n):(a.n-b.n||a.vol-b.vol));
   $("out").hidden=false;
+  const plans=$("plans");plans.innerHTML="";
   if(!good.length){
     $("recTitle").textContent="No vehicle fits";
     $("recSub").textContent="Check cargo sizes and weights, or tick more vehicles.";
-    $("stats").innerHTML="";$("cmp").innerHTML="";$("plan").innerHTML="";$("legend").innerHTML="";$("planTitle").textContent="";
+    $("stats").innerHTML="";$("sugg").innerHTML="";
+    $("cmp").innerHTML="<tbody>"+opts.map(o=>`<tr><td>${o.V.n}</td><td class="bad">${o.r.why}</td></tr>`).join("")+"</tbody>";
     return;
   }
-  const best=good[0],V=best.V;
-  const totKg=items.reduce((s,it)=>s+it.kg*it.qty,0),totM3=items.reduce((s,it)=>s+it.l*it.w*it.h*it.qty,0)/1e6;
-  $("recTitle").textContent=best.n+" × "+V.n;
-  $("recSub").textContent=useCost?"Lowest total cost: "+best.total.toLocaleString()
-    :(best.n===1?"One load carries everything.":"Fewest vehicles needed, using the smallest total capacity.");
+  const entries=good.map(o=>({label:o.n+" × "+o.V.n,n:o.n,util:o.util,total:o.total,loads:o.r.loads,vol:o.vol}));
+  const single=entries[0];let rec=single;
+  const vehs=(useCost?opts.filter(o=>o.cost!=null):opts).map(o=>({V:o.V,cost:o.cost}));
+  const fleet=combine(items,vehs,useCost);
+  if(fleet&&new Set(fleet.map(f=>f.V.n)).size>1){
+    const cnt={};fleet.forEach(f=>cnt[f.V.n]=(cnt[f.V.n]||0)+1);
+    const vol=fleet.reduce((s,f)=>s+f.V.l*f.V.w*f.V.h,0);
+    const total=useCost?fleet.reduce((s,f)=>s+f.cost,0):null;
+    const combo={label:Object.entries(cnt).map(([k,v])=>v+" × "+k).join(" + "),n:fleet.length,util:cargoVol/vol*100,total,loads:fleet,vol,combo:true};
+    entries.unshift(combo);
+    if(useCost?total<single.total:vol<single.vol)rec=combo;
+  }
+  const noWeight=items.some(it=>!(it.kg>0));
+  $("recTitle").textContent=rec.label;
+  $("recSub").textContent=(rec.combo
+      ?(useCost?"Mixed fleet with the lowest total cost: "+rec.total.toLocaleString():"Mixing vehicle types uses less total capacity than "+single.label+".")
+      :(useCost?"Lowest total cost: "+rec.total.toLocaleString():(rec.n===1?"One load carries everything.":"Fewest vehicles needed, using the smallest total capacity.")))
+    +(noWeight?" Some items have no weight entered, so payload limits were not checked.":"");
+  const totKg=items.reduce((s,it)=>s+it.kg*it.qty,0);
   $("stats").innerHTML=[
+    ["Vehicles",rec.n],
     ["Total cargo weight",totKg.toLocaleString(undefined,{maximumFractionDigits:0})+" kg"],
-    ["Total cargo volume",totM3.toFixed(1)+" m³"],
-    ["Space used",best.util.toFixed(0)+"%"],
-    ["Heaviest load",Math.max(...best.r.loads.map(l=>l.wt)).toLocaleString(undefined,{maximumFractionDigits:0})+" kg"]
+    ["Total cargo volume",(cargoVol/1e6).toFixed(1)+" m³"],
+    ["Space used",rec.util.toFixed(0)+"%"],
+    ["Heaviest load",Math.max(...rec.loads.map(l=>l.wt)).toLocaleString(undefined,{maximumFractionDigits:0})+" kg"]
   ].map(s=>`<div class="stat"><b>${s[1]}</b><span>${s[0]}</span></div>`).join("");
 
-  let h="<thead><tr><th>Vehicle</th><th>Loads</th><th>Space used</th><th>Total cost</th></tr></thead><tbody>";
-  opts.slice().sort((a,b)=>(good.indexOf(a)<0?99:good.indexOf(a))-(good.indexOf(b)<0?99:good.indexOf(b))).forEach(o=>{
-    if(!o.r.ok){h+=`<tr><td>${o.V.n}</td><td colspan="3" class="bad">${o.r.why}</td></tr>`;return;}
-    h+=`<tr class="${o===best?"rec":""}"><td>${o.V.n}</td><td>${o.n}</td><td>${o.util.toFixed(0)}%</td><td>${o.total!=null?o.total.toLocaleString():"–"}</td></tr>`;
+  let h="<thead><tr><th>Option</th><th>Vehicles</th><th>Space used</th><th>Total cost</th></tr></thead><tbody>";
+  entries.forEach(e=>{
+    h+=`<tr class="${e===rec?"rec":""}"><td>${e.label}${e.combo?" (mixed)":""}</td><td>${e.n}</td><td>${e.util.toFixed(0)}%</td><td>${e.total!=null?e.total.toLocaleString():"–"}</td></tr>`;
   });
+  opts.filter(o=>!o.r.ok).forEach(o=>{h+=`<tr><td>${o.V.n}</td><td colspan="3" class="bad">${o.r.why}</td></tr>`;});
   $("cmp").innerHTML=h+"</tbody>";
 
-  // top-view plan of the first (fullest) load
-  const L=best.r.loads[0],sw=700,sh=Math.max(70,Math.min(170,sw*V.w/V.l));
-  $("planTitle").textContent="Top view of load 1 of "+best.n+" ("+V.n+")";
-  const svg=$("plan");svg.setAttribute("viewBox",`0 0 ${sw} ${sh}`);
-  const cs=getComputedStyle(document.documentElement),panel=cs.getPropertyValue("--panel");
-  let g=`<rect x="1" y="1" width="${sw-2}" height="${sh-2}" fill="none" stroke="${cs.getPropertyValue("--steel")}" stroke-width="2"/>`;
-  L.segs.forEach(s=>{
-    const col=COLORS[s.i%COLORS.length],x=sw*s.start/V.l,w=sw*s.len/V.l;
-    g+=`<rect x="${x}" y="2" width="${w}" height="${sh-4}" fill="${col}" fill-opacity=".55" stroke="${panel}" stroke-width="2"/>`;
-  });
-  svg.innerHTML=g;
-  $("legend").innerHTML=L.segs.map(s=>`<span><i style="background:${COLORS[s.i%COLORS.length]}"></i>${items[s.i].name}: ${s.take} (${s.rows} across${s.high>1?", "+s.high+" high":""})</span>`).join("")
-    +`<span><i style="background:transparent;border:1px solid var(--line)"></i>Free length: ${Math.max(0,V.l-L.used).toFixed(0)} cm</span>`;
+  rec.loads.slice(0,8).forEach((L,i)=>drawPlan(plans,items,L,i,rec.n));
+  if(rec.n>8){const p=document.createElement("p");p.className="note";p.textContent="Showing the first 8 of "+rec.n+" loads.";plans.appendChild(p);}
+
+  const sug=suggest(items,vehs,useCost,cargoVol,entries.filter(e=>!e.combo));
+  $("sugg").innerHTML=sug.length?`<h2 style="margin-top:24px">Suggested combinations</h2>
+    <div class="wrap"><table><thead><tr><th>Option</th><th>Vehicles</th><th>Space used</th><th>Total cost</th></tr></thead><tbody>`
+    +sug.map((o,i)=>`<tr><td>${i+1}. ${o.label}${o.mixed?" (mixed)":""}</td><td>${o.n}</td><td>${o.util.toFixed(0)}%</td><td>${o.total!=null?o.total.toLocaleString():"–"}</td></tr>`).join("")
+    +`</tbody></table></div><p class="note">Each option after the first avoids the largest vehicle type used in the one before it. Enter your own price per trip in the vehicle list to rank them by cost.</p>`:"";
 }
 function setTheme(t){
   if(t==="auto")document.documentElement.removeAttribute("data-theme");
