@@ -114,20 +114,20 @@ const VEH=[
  {n:"53ft trailer",l:1600,w:255,h:270,kg:20000}
 ];
 const PRESET={
- carton:{name:"Carton",l:60,w:40,h:40,kg:18,qty:100,stack:true,up:false},
- pallet:{name:"Pallet",l:120,w:100,h:140,kg:450,qty:10,stack:false,up:true},
- box:{name:"Wooden box",l:150,w:100,h:100,kg:300,qty:2,stack:false,up:true}
+ carton:{name:"Carton",stack:true,up:false},
+ pallet:{name:"Pallet",stack:false,up:true},
+ box:{name:"Wooden box",stack:false,up:true}
 };
 const COLORS=["#2f4a5e","#e8a317","#4f8f6b","#b3402a","#7a5ea8","#3b8fb5","#a67c52","#8a8f98"];
 
 function addRow(kind){
   const p=PRESET[kind],tr=document.createElement("tr");
   tr.innerHTML=`<td><input value="${p.name}"></td>
-   <td><input type="number" min="1" step="any" value="${p.l}"></td>
-   <td><input type="number" min="1" step="any" value="${p.w}"></td>
-   <td><input type="number" min="1" step="any" value="${p.h}"></td>
-   <td><input type="number" min="0" step="any" value="${p.kg}"></td>
-   <td><input type="number" min="1" value="${p.qty}"></td>
+   <td><input type="number" min="1" step="any" placeholder="cm"></td>
+   <td><input type="number" min="1" step="any" placeholder="cm"></td>
+   <td><input type="number" min="1" step="any" placeholder="cm"></td>
+   <td><input type="number" min="0" step="any" placeholder="kg"></td>
+   <td><input type="number" min="1" placeholder="Qty"></td>
    <td class="c"><input type="checkbox" ${p.stack?"checked":""}></td>
    <td class="c"><input type="checkbox" ${p.up?"checked":""}></td>
    <td><button class="x" title="Remove" aria-label="Remove row">×</button></td>`;
@@ -135,7 +135,7 @@ function addRow(kind){
   $("items").appendChild(tr);
 }
 document.querySelectorAll("[data-add]").forEach(b=>b.onclick=()=>addRow(b.dataset.add));
-addRow("carton");addRow("pallet");
+addRow("carton");
 
 VEH.forEach((v,i)=>{
   const tr=document.createElement("tr");
