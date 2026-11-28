@@ -13,6 +13,10 @@
   :root[data-theme="forest"]{--bg:#eaf1e8;--panel:#fbfdf9;--ink:#1d2b1f;--muted:#587060;--line:#c9d9c4;--steel:#2e6b45;--amber:#d9a520;--ok:#2e7d4f;--warn:#a8412f}
   :root[data-theme="sunset"]{--bg:#fbefe6;--panel:#fffaf6;--ink:#3a1f1a;--muted:#8a625a;--line:#efd3c4;--steel:#a8412f;--amber:#f08a24;--ok:#2e7d4f;--warn:#8f2a1d}
   :root[data-theme="contrast"]{--bg:#000;--panel:#000;--ink:#fff;--muted:#e0e0e0;--line:#fff;--steel:#ffe600;--amber:#ffe600;--ok:#00ff7f;--warn:#ff7b7b}
+  textarea{width:100%;padding:8px;font:.9rem/1.4 ui-monospace,Consolas,monospace;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:4px}
+  textarea:focus{outline:2px solid var(--amber);outline-offset:1px}
+  details{margin-top:12px} summary{cursor:pointer;font-weight:600}
+  .two{display:grid;grid-template-columns:2fr 1fr;gap:10px}
   .top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
   .theme{width:auto;min-width:150px}
   *{box-sizing:border-box}
@@ -78,9 +82,28 @@
   </section>
 
   <section>
+    <h2>Destination &amp; price list</h2>
+    <div class="two">
+      <select id="country" aria-label="Destination country"><option value="">No country: enter prices by hand</option></select>
+      <input id="cur" placeholder="Currency, e.g. AED" aria-label="Currency">
+    </div>
+    <details>
+      <summary>Paste or edit your price list</summary>
+      <p class="note">Paste from Excel or a CSV. The first row holds vehicle names (for example 20ft container, 10-ton truck) and the first column holds the country. Use plain numbers without thousand separators. When a country is chosen, vehicles with no price for it are switched off.</p>
+      <textarea id="plist" rows="8" spellcheck="false"></textarea>
+      <div class="btns">
+        <button id="plsave">Save price list</button>
+        <button id="pltemplate">Insert template</button>
+        <button id="plclear">Clear</button>
+      </div>
+      <p class="note" id="plmsg"></p>
+    </details>
+  </section>
+
+  <section>
     <h2>Vehicles to consider</h2>
     <div class="wrap"><table>
-      <thead><tr><th>Use</th><th>Type</th><th>Internal L × W × H cm</th><th>Payload kg</th><th>Cost per trip (optional)</th></tr></thead>
+      <thead><tr><th>Use</th><th>Type</th><th>Internal L × W × H cm</th><th>Payload kg</th><th>Price per trip</th></tr></thead>
       <tbody id="veh"></tbody>
     </table></div>
     <p class="note">Enter a cost for each vehicle to rank by total cost. Leave costs blank to rank by fewest vehicles, then smallest total vehicle volume.</p>
@@ -344,8 +367,8 @@ function run(){
   const noWeight=items.some(it=>!(it.kg>0));
   $("recTitle").textContent=rec.label;
   $("recSub").textContent=(rec.combo
-      ?(useCost?"Mixed fleet with the lowest total cost: "+rec.total.toLocaleString():"Mixing vehicle types uses less total capacity than "+single.label+".")
-      :(useCost?"Lowest total cost: "+rec.total.toLocaleString():(rec.n===1?"One load carries everything.":"Fewest vehicles needed, using the smallest total capacity.")))
+      ?(useCost?"Mixed fleet with the lowest total cost: "+fmt(rec.total):"Mixing vehicle types uses less total capacity than "+single.label+".")
+      :(useCost?"Lowest total cost: "+fmt(rec.total):(rec.n===1?"One load carries everything.":"Fewest vehicles needed, using the smallest total capacity.")))
     +(noWeight?" Some items have no weight entered, so payload limits were not checked.":"");
   const totKg=items.reduce((s,it)=>s+it.kg*it.qty,0);
   $("stats").innerHTML=[
@@ -358,7 +381,7 @@ function run(){
 
   let h="<thead><tr><th>Option</th><th>Vehicles</th><th>Space used</th><th>Total cost</th></tr></thead><tbody>";
   entries.forEach(e=>{
-    h+=`<tr class="${e===rec?"rec":""}"><td>${e.label}${e.combo?" (mixed)":""}</td><td>${e.n}</td><td>${e.util.toFixed(0)}%</td><td>${e.total!=null?e.total.toLocaleString():"–"}</td></tr>`;
+    h+=`<tr class="${e===rec?"rec":""}"><td>${e.label}${e.combo?" (mixed)":""}</td><td>${e.n}</td><td>${e.util.toFixed(0)}%</td><td>${e.total!=null?fmt(e.total):"–"}</td></tr>`;
   });
   opts.filter(o=>!o.r.ok).forEach(o=>{h+=`<tr><td>${o.V.n}</td><td colspan="3" class="bad">${o.r.why}</td></tr>`;});
   $("cmp").innerHTML=h+"</tbody>";
@@ -369,7 +392,7 @@ function run(){
   const sug=suggest(items,vehs,useCost,cargoVol,entries.filter(e=>!e.combo));
   $("sugg").innerHTML=sug.length?`<h2 style="margin-top:24px">Suggested combinations</h2>
     <div class="wrap"><table><thead><tr><th>Option</th><th>Vehicles</th><th>Space used</th><th>Total cost</th></tr></thead><tbody>`
-    +sug.map((o,i)=>`<tr><td>${i+1}. ${o.label}${o.mixed?" (mixed)":""}</td><td>${o.n}</td><td>${o.util.toFixed(0)}%</td><td>${o.total!=null?o.total.toLocaleString():"–"}</td></tr>`).join("")
+    +sug.map((o,i)=>`<tr><td>${i+1}. ${o.label}${o.mixed?" (mixed)":""}</td><td>${o.n}</td><td>${o.util.toFixed(0)}%</td><td>${o.total!=null?fmt(o.total):"–"}</td></tr>`).join("")
     +`</tbody></table></div><p class="note">Each option after the first avoids the largest vehicle type used in the one before it. Enter your own price per trip in the vehicle list to rank them by cost.</p>`:"";
 }
 function setTheme(t){
@@ -384,6 +407,73 @@ try{saved=localStorage.getItem("lc-theme")||"auto";}catch(e){}
 $("theme").onchange=e=>setTheme(e.target.value);
 $("theme").value=saved;
 if(saved!=="auto")document.documentElement.setAttribute("data-theme",saved);
+const fmt=n=>n.toLocaleString()+($("cur").value.trim()?" "+$("cur").value.trim():"");
+let PRICES={};
+const nz=x=>x.toLowerCase().replace(/feet|foot/g,"ft").replace(/[^a-z0-9]/g,"");
+function findVeh(h){
+  const k=nz(h);if(!k)return -1;
+  let i=VEH.findIndex(v=>nz(v.n)===k);if(i>=0)return i;
+  const c=VEH.map((v,j)=>nz(v.n).startsWith(k)?j:-1).filter(j=>j>=0);
+  return c.length?c[0]:-1;
+}
+function parseList(text){
+  const lines=text.split(/\r?\n/).filter(l=>l.trim());
+  if(lines.length<2)return null;
+  const d=lines[0].includes("\t")?"\t":lines[0].includes(";")?";":",";
+  const head=lines[0].split(d).map(x=>x.trim());
+  const map=head.map((h,i)=>i?findVeh(h):-1);
+  const res={};
+  lines.slice(1).forEach(l=>{
+    const c=l.split(d).map(x=>x.trim());
+    if(!c[0])return;
+    res[c[0]]=res[c[0]]||{};
+    c.forEach((x,i)=>{
+      if(map[i]>=0){const n=parseFloat(x.replace(/[^0-9.]/g,""));if(!isNaN(n))res[c[0]][VEH[map[i]].n]=n;}
+    });
+  });
+  return {res,unmatched:head.slice(1).filter((h,i)=>h&&map[i+1]<0)};
+}
+function fillCountries(keep){
+  const sel=$("country");
+  sel.length=1;
+  Object.keys(PRICES).forEach(c=>sel.add(new Option(c,c)));
+  sel.value=PRICES[keep]?keep:"";
+}
+function applyCountry(){
+  const c=$("country").value;
+  document.querySelectorAll("#veh input[data-i]").forEach(cb=>{
+    const i=+cb.dataset.i,inp=document.querySelector(`[data-cost="${i}"]`);
+    if(!c){cb.disabled=false;return;}
+    const pr=PRICES[c][VEH[i].n];
+    if(pr!=null){
+      inp.value=pr;
+      if(cb.disabled&&!/^40ft/.test(VEH[i].n))cb.checked=true;
+      cb.disabled=false;
+    }else{inp.value="";cb.checked=false;cb.disabled=true;}
+  });
+}
+function savePrices(){
+  const r=parseList($("plist").value);
+  if(!r||!Object.keys(r.res).length){$("plmsg").textContent="Add a header row and at least one country row.";return;}
+  PRICES=r.res;
+  try{localStorage.setItem("lc-plist",$("plist").value);}catch(e){}
+  fillCountries($("country").value);
+  $("plmsg").textContent="Saved "+Object.keys(PRICES).length+" countries."+(r.unmatched.length?" Not recognised as vehicles: "+r.unmatched.join(", ")+".":"");
+}
+$("plsave").onclick=savePrices;
+$("pltemplate").onclick=()=>{$("plist").value="Country,"+VEH.map(v=>v.n).join(",")+"\nUAE,"+VEH.map(()=>"").join(",");};
+$("plclear").onclick=()=>{$("plist").value="";PRICES={};fillCountries("");try{localStorage.removeItem("lc-plist");}catch(e){}$("plmsg").textContent="Price list cleared.";};
+$("country").onchange=()=>{
+  try{localStorage.setItem("lc-country",$("country").value);}catch(e){}
+  applyCountry();
+  if(!$("out").hidden)run();
+};
+$("cur").oninput=()=>{try{localStorage.setItem("lc-cur",$("cur").value);}catch(e){}};
+try{
+  $("plist").value=localStorage.getItem("lc-plist")||"";
+  $("cur").value=localStorage.getItem("lc-cur")||"";
+  if($("plist").value){const r=parseList($("plist").value);if(r){PRICES=r.res;fillCountries(localStorage.getItem("lc-country")||"");applyCountry();}}
+}catch(e){}
 $("go").onclick=run;
 </script>
 </body>
